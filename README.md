@@ -8,7 +8,10 @@ It holds no copy of Holochain's source. Each build checks out the upstream tag a
 
 | Upstream release | Commit | Patches |
 |---|---|---|
+| `holochain-0.7.3` | `4d1bf9d292d3757548f412cdae39b6fb827c188d` | 1 |
 | `holochain-0.7.1` | `fdaa678786cd5618c36a7290aad69a5f1511d8a9` | 6 |
+
+`upstream.env` names the release the workflows build now. The patches of an earlier release stay in their folder, as its published builds were made from them.
 
 Only the conductor (`holochain`) is built here. The key store (`lair-keystore`) is used as upstream ships it.
 
@@ -21,6 +24,21 @@ A patch goes in only when all of these hold:
 3. It changes nothing another conductor can see: no change to the network protocol, to validation, or to hashes.
 4. A database written by a patched build still opens with the official binary of the same release, and the other way round.
 5. It is reported upstream, or is a backport of an upstream fix, so that it has an end. When an upstream release carries the fix, the patch is dropped.
+
+## Patches for holochain-0.7.3
+
+Holochain 0.7.2 and 0.7.3 carry their own fixes for four of the six problems patched on 0.7.1, so those patches are dropped:
+
+- **0001** (time-slice reads): fixed in 0.7.2 (holochain/holochain#6066).
+- **0002** (the scheduler's statements per cell on every tick): fixed in 0.7.3 (holochain/holochain#6093).
+- **0004** (chain queries and the init check): fixed in 0.7.2 (holochain/holochain#6060).
+- **0006** (the presence check with more than about 10,900 op ids): fixed in 0.7.3 (holochain/holochain#6062). The official 0.7.3 binary needs no gossip cap.
+
+**0005** (capability grant reads) is dropped as well: it only matters for calls that are not signed by the chain's author.
+
+One is carried, under the number it had, and is described below. It changes the same code as on 0.7.1:
+
+- **0003**, publish waits for a remote peer (holochain/holochain#6092, open).
 
 ## Patches for holochain-0.7.1
 
