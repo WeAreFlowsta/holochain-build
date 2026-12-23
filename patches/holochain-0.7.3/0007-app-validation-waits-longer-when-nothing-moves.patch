@@ -55,18 +55,18 @@ diff --git a/crates/holochain/src/core/workflow/app_validation_workflow.rs b/cra
          if outcome_summary.validated < outcome_summary.ops_to_validate {
 -            // Trigger app validation workflow again in 100-3000 milliseconds.
 -            let interval = 2900u64.saturating_sub(outcome_summary.missing as u64 * 100) + 100;
-+            let interval = if outcome_summary.validated == 0 {
-+                // Nothing could be validated in this run: the ops left are
-+                // waiting for a dependency, or failed in a way that is
-+                // tried again. Asking again at once does not bring a
-+                // dependency any sooner, and each run asks the network for
-+                // every missing hash, so the wait doubles with each run
-+                // that moves nothing: 3 s, 6 s, 12 s, then 20 s. An op that
-+                // arrives ends the wait (the queue consumer listens for
-+                // triggers while app validation waits). A dependency that
-+                // only arrives by the fetch below is asked for by one run
-+                // and seen by the next, so the first waits stay as short
-+                // as before and the ceiling is low.
++            let interval = if outcome_summary.validated == 0 && outcome_summary.failed.is_empty() {
++                // Nothing could be validated in this run and nothing failed:
++                // every op left is waiting for a dependency. Asking again at
++                // once does not bring a dependency any sooner, and each run
++                // asks the network for every missing hash, so the wait
++                // doubles with each run that moves nothing: 3 s, 6 s, 12 s,
++                // then 20 s. An op that arrives ends the wait (the queue
++                // consumer listens for triggers while app validation
++                // waits). A dependency that only arrives by the fetch below
++                // is asked for by one run and seen by the next, so the
++                // ceiling is low. A run with failed ops keeps the wait
++                // below, as before.
 +                let runs = idle_runs.fetch_add(1, Ordering::SeqCst).min(3);
 +                (3000u64 << runs).min(20_000)
 +            } else {
