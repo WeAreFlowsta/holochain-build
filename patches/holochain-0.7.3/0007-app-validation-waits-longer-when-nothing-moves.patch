@@ -1,24 +1,39 @@
 diff --git a/crates/holochain/src/core/queue_consumer.rs b/crates/holochain/src/core/queue_consumer.rs
 --- a/crates/holochain/src/core/queue_consumer.rs
 +++ b/crates/holochain/src/core/queue_consumer.rs
-@@ -777,7 +777,20 @@
+@@ -764,6 +764,9 @@
+     mut fut: impl 'static + Send + FnMut() -> Fut,
+ ) -> ManagedTaskResult {
+     let mut triggers = trigger_stream(rx, stop);
++    // Only app validation ends its wait early on a trigger; every other
++    // workflow keeps the plain wait it asked for.
++    let wait_hears_triggers = name == "app_validation_consumer";
+     let duration_metric = create_workflow_duration_metric(name.clone(), dna_hash);
+     loop {
+         if let Some(()) = triggers.next().await {
+@@ -777,7 +780,25 @@
                              dly.as_millis(),
                              name
                          );
 -                        tokio::time::sleep(dly).await;
-+                        // A trigger that arrives during the wait ends it:
-+                        // work that has just come in is not held back by a
-+                        // wait that was set for work that could not move.
-+                        let stopped = tokio::select! {
-+                            _ = tokio::time::sleep(dly) => false,
-+                            next = triggers.next() => next.is_none(),
-+                        };
-+                        if stopped {
-+                            tracing::info!(
-+                                "Cell is shutting down: stopping queue consumer '{}'",
-+                                name
-+                            );
-+                            break;
++                        if wait_hears_triggers {
++                            // A trigger that arrives during the wait ends
++                            // it: work that has just come in is not held
++                            // back by a wait that was set for work that
++                            // could not move.
++                            let stopped = tokio::select! {
++                                _ = tokio::time::sleep(dly) => false,
++                                next = triggers.next() => next.is_none(),
++                            };
++                            if stopped {
++                                tracing::info!(
++                                    "Cell is shutting down: stopping queue consumer '{}'",
++                                    name
++                                );
++                                break;
++                            }
++                        } else {
++                            tokio::time::sleep(dly).await;
 +                        }
                      }
                      tx.trigger(&"retrigger")
@@ -34,25 +49,26 @@ diff --git a/crates/holochain/src/core/workflow/app_validation_workflow.rs b/cra
      let outcome_summary = app_validation_workflow_inner(
          dna_hash,
          workspace,
-@@ -183,10 +184,27 @@
+@@ -183,10 +184,28 @@
      Ok(
          // If not all ops have been validated, trigger app validation workflow again.
          if outcome_summary.validated < outcome_summary.ops_to_validate {
 -            // Trigger app validation workflow again in 100-3000 milliseconds.
 -            let interval = 2900u64.saturating_sub(outcome_summary.missing as u64 * 100) + 100;
 +            let interval = if outcome_summary.validated == 0 {
-+                // Nothing could be validated in this run: every op left is
-+                // waiting for a dependency. Asking again at once does not
-+                // bring the dependency any sooner, and each run asks the
-+                // network for every missing hash, so the wait doubles with
-+                // each run that moves nothing: 3 s, 6 s, 12 s, up to one
-+                // minute. An op that arrives ends the wait (the queue
-+                // consumer listens for triggers while it waits). A
-+                // dependency that only arrives by the fetch below is seen
-+                // at the next run, so the wait stays short at first and
-+                // has a low ceiling.
-+                let runs = idle_runs.fetch_add(1, Ordering::SeqCst).min(5);
-+                (3000u64 << runs).min(60_000)
++                // Nothing could be validated in this run: the ops left are
++                // waiting for a dependency, or failed in a way that is
++                // tried again. Asking again at once does not bring a
++                // dependency any sooner, and each run asks the network for
++                // every missing hash, so the wait doubles with each run
++                // that moves nothing: 3 s, 6 s, 12 s, then 20 s. An op that
++                // arrives ends the wait (the queue consumer listens for
++                // triggers while app validation waits). A dependency that
++                // only arrives by the fetch below is asked for by one run
++                // and seen by the next, so the first waits stay as short
++                // as before and the ceiling is low.
++                let runs = idle_runs.fetch_add(1, Ordering::SeqCst).min(3);
++                (3000u64 << runs).min(20_000)
 +            } else {
 +                idle_runs.store(0, Ordering::SeqCst);
 +                // Trigger app validation workflow again in 100-3000 milliseconds.
@@ -64,7 +80,7 @@ diff --git a/crates/holochain/src/core/workflow/app_validation_workflow.rs b/cra
              WorkComplete::Complete
          },
      )
-@@ -949,6 +967,9 @@
+@@ -949,6 +968,9 @@
  pub struct AppValidationWorkspace {
      dht_store: DhtStore,
      keystore: MetaLairClient,
@@ -74,7 +90,7 @@ diff --git a/crates/holochain/src/core/workflow/app_validation_workflow.rs b/cra
  }
  
  impl AppValidationWorkspace {
-@@ -956,6 +977,7 @@
+@@ -956,6 +978,7 @@
          Self {
              dht_store,
              keystore,
