@@ -1,0 +1,56 @@
+diff --git a/crates/holochain/src/core/workflow/app_validation_workflow.rs b/crates/holochain/src/core/workflow/app_validation_workflow.rs
+--- a/crates/holochain/src/core/workflow/app_validation_workflow.rs
++++ b/crates/holochain/src/core/workflow/app_validation_workflow.rs
+@@ -160,6 +160,7 @@
+     network: DynHolochainP2pDna,
+     representative_agent: AgentPubKey,
+ ) -> WorkflowResult<WorkComplete> {
++    let idle_runs = workspace.idle_runs.clone();
+     let outcome_summary = app_validation_workflow_inner(
+         dna_hash,
+         workspace,
+@@ -183,10 +184,24 @@
+     Ok(
+         // If not all ops have been validated, trigger app validation workflow again.
+         if outcome_summary.validated < outcome_summary.ops_to_validate {
+-            // Trigger app validation workflow again in 100-3000 milliseconds.
+-            let interval = 2900u64.saturating_sub(outcome_summary.missing as u64 * 100) + 100;
++            let interval = if outcome_summary.validated == 0 {
++                // Nothing could be validated in this run: every op left is
++                // waiting for a dependency. Asking again at once does not
++                // bring the dependency any sooner, and each run asks the
++                // network for every missing hash, so the wait doubles with
++                // each run that moves nothing: 3 s, 6 s, 12 s, up to 5
++                // minutes. An op that arrives triggers the workflow at once
++                // as before, whatever the wait.
++                let runs = idle_runs.fetch_add(1, Ordering::SeqCst).min(7);
++                (3000u64 << runs).min(300_000)
++            } else {
++                idle_runs.store(0, Ordering::SeqCst);
++                // Trigger app validation workflow again in 100-3000 milliseconds.
++                2900u64.saturating_sub(outcome_summary.missing as u64 * 100) + 100
++            };
+             WorkComplete::Incomplete(Some(Duration::from_millis(interval)))
+         } else {
++            idle_runs.store(0, Ordering::SeqCst);
+             WorkComplete::Complete
+         },
+     )
+@@ -949,6 +964,9 @@
+ pub struct AppValidationWorkspace {
+     dht_store: DhtStore,
+     keystore: MetaLairClient,
++    /// How many runs in a row validated nothing; sets the wait before the
++    /// next run.
++    idle_runs: Arc<AtomicUsize>,
+ }
+ 
+ impl AppValidationWorkspace {
+@@ -956,6 +974,7 @@
+         Self {
+             dht_store,
+             keystore,
++            idle_runs: Arc::new(AtomicUsize::new(0)),
+         }
+     }
+ 

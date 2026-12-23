@@ -1,0 +1,84 @@
+diff --git a/crates/holochain_p2p/src/spawn/actor.rs b/crates/holochain_p2p/src/spawn/actor.rs
+--- a/crates/holochain_p2p/src/spawn/actor.rs
++++ b/crates/holochain_p2p/src/spawn/actor.rs
+@@ -307,6 +307,12 @@
+ /// Timeout for each individual ping request.
+ const PING_TIMEOUT: Duration = Duration::from_secs(5);
+ 
++/// How many peers a get that asks one peer may go through, one at a time.
++const ONE_PEER_GET_CANDIDATES: u8 = 3;
++
++/// How long such a get waits for a peer that is not the last one to ask.
++const ONE_PEER_GET_FIRST_WAIT: Duration = Duration::from_secs(20);
++
+ impl SpaceHandler for HolochainP2pActor {
+     fn recv_notify(&self, from_peer: Url, space: SpaceId, data: bytes::Bytes) -> K2Result<()> {
+         for msg in WireMessage::decode_batch(&data).map_err(|err| {
+@@ -2068,6 +2074,67 @@
+                 .ok_or(HolochainP2pError::K2SpaceNotFound(space_id.clone()))?;
+ 
+             let loc = dht_hash.get_loc();
++
++            // A get that asks one peer (a must-get) fails when that peer does
++            // not answer in time, however many other peers hold the data.
++            // Such a get still takes one answer from one peer, but a peer
++            // that stays silent is given a short wait and the next is asked,
++            // one at a time, within the same overall limit.
++            if options.remote_agent_count == 1 {
++                let mut candidates = options.clone();
++                candidates.remote_agent_count = ONE_PEER_GET_CANDIDATES;
++                let agents = self
++                    .get_peers_for_location_weighted("get", &space, loc, &candidates)
++                    .await?;
++                let limit = match options.timeout_ms {
++                    Some(ms) => Duration::from_millis(ms),
++                    None => self.request_timeout,
++                };
++                let start = std::time::Instant::now();
++                let count = agents.len();
++                let mut out = Err(HolochainP2pError::other("get: no peer to ask"));
++                for (index, (to_agent, to_url)) in agents.into_iter().enumerate() {
++                    let left = limit.saturating_sub(start.elapsed());
++                    if left.is_zero() {
++                        break;
++                    }
++                    // The last peer gets all the time that is left.
++                    let wait = if index + 1 == count {
++                        left
++                    } else {
++                        left.min(ONE_PEER_GET_FIRST_WAIT)
++                    };
++                    let mut one = options.clone();
++                    one.timeout_ms = Some(wait.as_millis() as u64);
++                    let (msg_id, req) = WireMessage::get_req(to_agent, dht_hash.clone());
++                    out = self
++                        .send_request(
++                            "get",
++                            &space,
++                            to_url,
++                            msg_id,
++                            req,
++                            dna_hash.clone(),
++                            one,
++                            zome_call_origin.clone(),
++                            |res| match res {
++                                WireMessage::GetRes { response, .. } => Ok(response),
++                                _ => Err(HolochainP2pError::other(format!(
++                                    "invalid response to get: {res:?}"
++                                ))),
++                            },
++                        )
++                        .await;
++                    // Any answer ends it, an empty one included: only
++                    // silence or an error moves on to the next peer.
++                    if out.is_ok() {
++                        break;
++                    }
++                }
++                timing_trace_out!(out, start, a = "send_get");
++                return out.map(|x| vec![x]);
++            }
++
+             let agents = self
+                 .get_peers_for_location_weighted("get", &space, loc, &options)
+                 .await?;
