@@ -1,0 +1,17 @@
+diff --git a/crates/holochain_p2p/src/spawn/actor.rs b/crates/holochain_p2p/src/spawn/actor.rs
+--- a/crates/holochain_p2p/src/spawn/actor.rs
++++ b/crates/holochain_p2p/src/spawn/actor.rs
+@@ -978,6 +978,13 @@
+ 
+         match r.await {
+             Err(_) => {
++                // Diagnostic build only: which peer stayed silent, and for how long.
++                tracing::info!(
++                    tag,
++                    to = ?to_url,
++                    waited_ms = start.elapsed().as_millis() as u64,
++                    "request had no answer in time"
++                );
+                 record_metric(true, zome_call_origin);
+ 
+                 Err(HolochainP2pError::other(format!(
