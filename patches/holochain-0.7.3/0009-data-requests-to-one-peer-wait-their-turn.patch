@@ -1,0 +1,79 @@
+diff --git a/crates/holochain_p2p/src/spawn/actor.rs b/crates/holochain_p2p/src/spawn/actor.rs
+--- a/crates/holochain_p2p/src/spawn/actor.rs
++++ b/crates/holochain_p2p/src/spawn/actor.rs
+@@ -295,6 +295,30 @@
+     pruning_task_abort_handle: AbortHandle,
+     request_timeout: Duration,
+     incoming_request_concurrency_limit_semaphore: Arc<Semaphore>,
++    /// Data requests sent to each peer and not answered yet, see
++    /// [`OUTGOING_DATA_REQUESTS_PER_PEER`].
++    outgoing_data_requests: Arc<Mutex<HashMap<Url, Arc<Semaphore>>>>,
++}
++
++/// A peer answers a limited number of data requests at once
++/// (`incoming_request_concurrency_limit`, five by default on a machine with up
++/// to four CPUs) and ignores the rest without a reply, so a request sent over
++/// that limit waits out its whole timeout. No more than this many are sent to
++/// one peer at a time; the others wait their turn here, within the same
++/// timeout.
++const OUTGOING_DATA_REQUESTS_PER_PEER: usize = 4;
++
++/// The requests a peer counts against its limit.
++fn is_data_request(tag: &str) -> bool {
++    matches!(
++        tag,
++        "get"
++            | "get_links"
++            | "count_links"
++            | "get_agent_activity"
++            | "get_agent_activity_multi"
++            | "must_get_agent_activity"
++    )
+ }
+ 
+ impl std::fmt::Debug for HolochainP2pActor {
+@@ -680,6 +704,7 @@
+             incoming_request_concurrency_limit_semaphore: Arc::new(Semaphore::new(
+                 config.incoming_request_concurrency_limit as usize,
+             )),
++            outgoing_data_requests: Arc::new(Mutex::new(HashMap::new())),
+         }))
+     }
+ 
+@@ -945,6 +970,36 @@
+             None => self.request_timeout,
+         };
+ 
++        // A data request waits for its turn with this peer. The wait counts
++        // against the request's own timeout.
++        let waiting_since = std::time::Instant::now();
++        let _turn = if is_data_request(tag) {
++            let turns = {
++                let mut by_peer = self.outgoing_data_requests.lock().unwrap();
++                if by_peer.len() > 512 {
++                    by_peer.retain(|_, turns| {
++                        Arc::strong_count(turns) > 1
++                            || turns.available_permits() < OUTGOING_DATA_REQUESTS_PER_PEER
++                    });
++                }
++                by_peer
++                    .entry(to_url.clone())
++                    .or_insert_with(|| Arc::new(Semaphore::new(OUTGOING_DATA_REQUESTS_PER_PEER)))
++                    .clone()
++            };
++            match tokio::time::timeout(timeout, turns.acquire_owned()).await {
++                Ok(Ok(turn)) => Some(turn),
++                _ => {
++                    return Err(HolochainP2pError::other(format!(
++                        "{tag} not sent: earlier requests to this peer are still waiting for an answer"
++                    )))
++                }
++            }
++        } else {
++            None
++        };
++        let timeout = timeout.saturating_sub(waiting_since.elapsed());
++
+         let (s, r) = tokio::sync::oneshot::channel();
+         self.pending.lock().unwrap().register(msg_id, s, timeout);
+ 
