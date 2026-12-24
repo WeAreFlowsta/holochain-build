@@ -1,0 +1,30 @@
+diff --git a/crates/holochain_p2p/src/spawn/actor.rs b/crates/holochain_p2p/src/spawn/actor.rs
+--- a/crates/holochain_p2p/src/spawn/actor.rs
++++ b/crates/holochain_p2p/src/spawn/actor.rs
+@@ -335,6 +335,12 @@
+                     .try_acquire_owned()
+                 else {
+                     // We have already reached our limit of concurrently handled authority requests, drop the incoming message.
++                    // Diagnostic build only: say so where it can be seen.
++                    tracing::info!(
++                        from = ?from_peer,
++                        kind = AsRef::<str>::as_ref(&msg),
++                        "incoming request ignored: the limit of requests handled at once is reached"
++                    );
+                     tracing::debug!(?from_peer, ?space, "An incoming authority request message was received but we have already reached the limit of concurrently handled authority requests. The message will be ignored.");
+ 
+                     // Record opentelemetry metric that request was ignored.
+@@ -978,6 +984,13 @@
+ 
+         match r.await {
+             Err(_) => {
++                // Diagnostic build only: which peer stayed silent, and for how long.
++                tracing::info!(
++                    tag,
++                    to = ?to_url,
++                    waited_ms = start.elapsed().as_millis() as u64,
++                    "request had no answer in time"
++                );
+                 record_metric(true, zome_call_origin);
+ 
+                 Err(HolochainP2pError::other(format!(
