@@ -8,7 +8,7 @@ It holds no copy of Holochain's source. Each build checks out the upstream tag a
 
 | Upstream release | Commit | Patches |
 |---|---|---|
-| `holochain-0.7.3` | `4d1bf9d292d3757548f412cdae39b6fb827c188d` | 1 |
+| `holochain-0.7.3` | `4d1bf9d292d3757548f412cdae39b6fb827c188d` | 3 |
 | `holochain-0.7.1` | `fdaa678786cd5618c36a7290aad69a5f1511d8a9` | 6 |
 
 `upstream.env` names the release the workflows build now. The patches of an earlier release stay in their folder, as its published builds were made from them.
@@ -39,6 +39,24 @@ Holochain 0.7.2 and 0.7.3 carry their own fixes for four of the six problems pat
 One is carried, under the number it had, and is described below. It changes the same code as on 0.7.1:
 
 - **0003**, publish waits for a remote peer (holochain/holochain#6092, open).
+
+Two are new on 0.7.3 and are under trial: they run on Flowsta's test network, and the upstream reports for them are being prepared. The official 0.7.3 binary and a build with these patches work together on one network.
+
+### 0007: app validation waits longer when nothing moves
+
+When ops wait in app validation for a dependency that is missing, the delay before the next run gets shorter the more ops are waiting: three seconds with none, a tenth of a second with 29 or more. Each run asks the network for every missing hash again. With ops whose dependencies no peer holds, this does not end: a node with 27 such ops logged about 1,700 failed fetches a minute, each one a request sent to its peers.
+
+The patch doubles the delay while a run validates nothing (3, 6, 12, then 20 seconds) and goes back to the short delay as soon as a run makes progress. So that the longer delay never holds back an op that has just arrived, the app validation consumer ends its wait when a trigger comes in. Other workflows wait as before.
+
+Files changed: `crates/holochain/src/core/queue_consumer.rs`, `crates/holochain/src/core/workflow/app_validation_workflow.rs`.
+
+### 0008: a one-peer get asks the next peer
+
+A `must_get` in validation that goes to the network asks one peer and waits the whole request timeout for it. When that peer is slow or does not answer, the fetch fails even though another peer holds the record.
+
+With the patch, a get that asks one peer picks up to three candidates from the same selection and asks them one at a time, giving each but the last 20 seconds. The first answer ends it, an empty one included. The messages sent are the ones the official binary sends; only who is asked next changes.
+
+Files changed: `crates/holochain_p2p/src/spawn/actor.rs`.
 
 ## Patches for holochain-0.7.1
 
