@@ -40,7 +40,7 @@ One is carried, under the number it had, and is described below. It changes the 
 
 - **0003**, publish waits for a remote peer (holochain/holochain#6092, open).
 
-Two are new on 0.7.3 and are under trial: they run on Flowsta's test network, and the upstream reports for them are being prepared. The official 0.7.3 binary and a build with these patches work together on one network.
+Two are new on 0.7.3. They run on Flowsta's test network and are reported upstream: 0007 in holochain/holochain#6115 and 0008 in holochain/holochain#6114 (both open). The official 0.7.3 binary and a build with these patches work together on one network.
 
 ### 0007: app validation waits longer when nothing moves
 
